@@ -83,6 +83,20 @@ MARKET_LABELS = {
 
 CACHE_TTL_SECONDS = 6 * 60 * 60  # 6 hours; refresh on demand
 
+# What a 401 from The Odds API actually means on the free
+# tier — TWO different causes come back as the same 401:
+# the key itself was rejected (wrong or revoked), OR the
+# free 500 monthly credits are used up. The old wording
+# ("the key is not valid") named only the first, which sent
+# Neko hunting for a bad key when the real cause was an
+# empty month. Credits reset on the 1st. One plain message
+# covers both, everywhere a 401 can land.
+KEY_REJECTED_MESSAGE = (
+    "The Odds API refused the request (401): either the key "
+    "was rejected, or the free monthly credits are used up — "
+    "credits reset on the 1st. Check the key in Setup."
+)
+
 # Prop label -> Odds API market key (the reverse of
 # MARKET_LABELS; labels are unique, so this is lossless).
 LABEL_TO_MARKET = {label: key for key, label in MARKET_LABELS.items()}
@@ -409,7 +423,7 @@ class OddsApiClient:
         except requests.RequestException as exc:
             return ApiResult(False, f"Could not reach The Odds API: {exc}")
         if resp.status_code == 401:
-            return ApiResult(False, "The Odds API said the key is not valid (401). Check the key in Setup.")
+            return ApiResult(False, KEY_REJECTED_MESSAGE)
         if resp.status_code != 200:
             return ApiResult(False, f"The Odds API answered {resp.status_code}: {resp.text[:200]}")
         return ApiResult(True, f"Found {len(resp.json())} upcoming {sport} events.",
@@ -462,7 +476,7 @@ class OddsApiClient:
         except requests.RequestException as exc:
             return ApiResult(False, f"Could not reach The Odds API: {exc}")
         if events_resp.status_code == 401:
-            return ApiResult(False, "The Odds API said the key is not valid (401). Check the key in Setup.")
+            return ApiResult(False, KEY_REJECTED_MESSAGE)
         if events_resp.status_code != 200:
             return ApiResult(False, f"The Odds API answered {events_resp.status_code}: {events_resp.text[:200]}")
 
@@ -508,7 +522,7 @@ class OddsApiClient:
                 )
                 continue
             if resp.status_code == 401:
-                return ApiResult(False, "The Odds API said the key is not valid (401). Check the key in Setup.")
+                return ApiResult(False, KEY_REJECTED_MESSAGE)
             if resp.status_code == 429:
                 return ApiResult(False, "The Odds API rate limit was hit (429). Wait a bit and try again.",
                                  props=props, requests_remaining=remaining)
@@ -631,7 +645,7 @@ class OddsApiClient:
             return AltResult(False, f"Could not reach The Odds API: {exc}")
         remaining = self.quota_from(resp)
         if resp.status_code == 401:
-            return AltResult(False, "The Odds API said the key is not valid (401). Check the key in Setup.")
+            return AltResult(False, KEY_REJECTED_MESSAGE)
         if resp.status_code == 429:
             return AltResult(False, "The Odds API rate limit was hit (429). Wait a bit and try again.",
                              requests_remaining=remaining)

@@ -396,7 +396,11 @@ def load_props(force_refresh: bool = False, game_date: str | None = None):
     Returns (props, mode, note) with mode "live", "no_key",
     "failed" or "no_games". No key -> no props and the
     setup note. A failed fetch -> no props and the failure
-    note. Lilly never falls back to invented/sample data.
+    note. ONE sport failing while the other answers -> the
+    answering sport's props, mode "live", and a note that
+    names the failed sport and the reason — a one-sport
+    board is never shown in silence. Lilly never falls back
+    to invented/sample data.
 
     game_date pulls ONE day's games (pick-the-date): for
     today (or no date) the pull is the one it has always
@@ -413,16 +417,17 @@ def load_props(force_refresh: bool = False, game_date: str | None = None):
         result = client.fetch_props(
             "NBA", force_refresh=force_refresh, game_date=game_date
         )
-        props = list(result.props)
         nfl = client.fetch_props(
             "NFL", force_refresh=force_refresh, game_date=game_date
         )
-        props.extend(nfl.props)
     else:
         result = client.fetch_props("NBA", force_refresh=force_refresh)
-        props = list(result.props)
         nfl = client.fetch_props("NFL", force_refresh=force_refresh)
-        props.extend(nfl.props)
+    # Each sport's props stay countable on their own: the
+    # note below has to be able to say WHICH sport is short.
+    nba_props = list(result.props)
+    nfl_props = list(nfl.props)
+    props = nba_props + nfl_props
     if not props:
         if dated and result.ok and nfl.ok:
             day = slate_store.format_game_date(game_date) or game_date
@@ -436,9 +441,39 @@ def load_props(force_refresh: bool = False, game_date: str | None = None):
             f"LIVE DATA FAILED: {message} "
             "No picks were built from that pull."
         )
-    note = result.message
-    if nfl.requests_remaining:
-        note += f" | {nfl.requests_remaining}"
+    note = result.message if result.ok else nfl.message
+    # A sport whose fetch FAILED never goes quiet just
+    # because the other sport answered (2026-11-15: NBA
+    # served from cache while the NFL pull died on a 401,
+    # and the app showed basketball only, no warning, on NFL
+    # Sunday). Name the sport, give the reason, and say
+    # plainly that the board is one sport short — or partly
+    # short, when a rate-limited pull still brought some of
+    # that sport's props back. This note is also what the
+    # stored slate carries, so the warning survives a reload.
+    for sport, res, own_props, other in (
+        ("NBA", result, nba_props, "NFL"),
+        ("NFL", nfl, nfl_props, "NBA"),
+    ):
+        if res.ok:
+            continue
+        if own_props:
+            note += (
+                f" | ⚠️ {sport} only partly loaded: {res.message} "
+                f"Some {sport} games may be missing."
+            )
+        else:
+            note += (
+                f" | ⚠️ {sport} didn't load: {res.message} "
+                f"— showing {other} only."
+            )
+    # Quota line from whichever sport's result carries one —
+    # the NFL pull runs last, so its count is the freshest;
+    # fall back to the NBA pull's when the NFL one has none
+    # (a cached or failed NFL pull reports no count).
+    remaining = nfl.requests_remaining or result.requests_remaining
+    if remaining:
+        note += f" | {remaining}"
     return props, "live", note
 
 
