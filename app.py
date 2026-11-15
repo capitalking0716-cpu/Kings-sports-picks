@@ -396,11 +396,12 @@ def load_props(force_refresh: bool = False, game_date: str | None = None):
     Returns (props, mode, note) with mode "live", "no_key",
     "failed" or "no_games". No key -> no props and the
     setup note. A failed fetch -> no props and the failure
-    note. ONE sport failing while the other answers -> the
-    answering sport's props, mode "live", and a note that
-    names the failed sport and the reason — a one-sport
-    board is never shown in silence. Lilly never falls back
-    to invented/sample data.
+    note. ONE sport failing — or answering ok with ZERO
+    props — while the other answers -> the answering
+    sport's props, mode "live", and a note that names the
+    short sport and the reason — a one-sport board is
+    never shown in silence. Lilly never falls back to
+    invented/sample data.
 
     game_date pulls ONE day's games (pick-the-date): for
     today (or no date) the pull is the one it has always
@@ -455,16 +456,28 @@ def load_props(force_refresh: bool = False, game_date: str | None = None):
         ("NBA", result, nba_props, "NFL"),
         ("NFL", nfl, nfl_props, "NBA"),
     ):
-        if res.ok:
-            continue
-        if own_props:
+        if not res.ok:
+            if own_props:
+                note += (
+                    f" | ⚠️ {sport} only partly loaded: {res.message} "
+                    f"Some {sport} games may be missing."
+                )
+            else:
+                note += (
+                    f" | ⚠️ {sport} didn't load: {res.message} "
+                    f"— showing {other} only."
+                )
+        elif not own_props:
+            # The fetch reported ok but brought back ZERO
+            # props for this sport while the other sport
+            # produced some — named too, with its message.
+            # (2026-11-15, second act: every NFL game 422'd
+            # on a bad market key, fetch_props still said
+            # ok=True with an empty board, and the failure
+            # warning above never fired.) An ok-but-empty
+            # sport is never silent either.
             note += (
-                f" | ⚠️ {sport} only partly loaded: {res.message} "
-                f"Some {sport} games may be missing."
-            )
-        else:
-            note += (
-                f" | ⚠️ {sport} didn't load: {res.message} "
+                f" | ⚠️ {sport} loaded no props: {res.message} "
                 f"— showing {other} only."
             )
     # Quota line from whichever sport's result carries one —

@@ -49,6 +49,10 @@ SPORT_KEYS = {
 }
 
 # Prop markets per sport (The Odds API market keys).
+# NFL receiving yards is "player_reception_yds" — the
+# spelled-out variant of that key does not exist, and
+# asking for it made EVERY NFL props call fail 422
+# (the silent NBA-only board of 2026-11-15).
 PROP_MARKETS = {
     "NBA": [
         "player_points",
@@ -61,7 +65,7 @@ PROP_MARKETS = {
         "player_pass_yds",
         "player_pass_tds",
         "player_rush_yds",
-        "player_receiving_yds",
+        "player_reception_yds",
         "player_receptions",
         "player_anytime_td",
     ],
@@ -76,7 +80,7 @@ MARKET_LABELS = {
     "player_pass_yds": "Passing Yards",
     "player_pass_tds": "Passing Touchdowns",
     "player_rush_yds": "Rushing Yards",
-    "player_receiving_yds": "Receiving Yards",
+    "player_reception_yds": "Receiving Yards",
     "player_receptions": "Receptions",
     "player_anytime_td": "Anytime Touchdown",
 }
@@ -499,6 +503,7 @@ class OddsApiClient:
 
         props: list = []
         errors: list[str] = []
+        rejected_422 = 0
         remaining = ""
         for event in events[:max_events]:
             markets = ",".join(PROP_MARKETS[sport])
@@ -517,6 +522,7 @@ class OddsApiClient:
                 continue
             remaining = self.quota_from(resp)
             if resp.status_code == 422:
+                rejected_422 += 1
                 errors.append(
                     f"{event.get('id')}: props not offered for this game (422)."
                 )
@@ -533,9 +539,24 @@ class OddsApiClient:
 
         if props:
             _save_cache(cache, props)
-        msg = f"Fetched {len(props)} live {sport} props from {min(len(events), max_events)} games."
-        if errors:
-            msg += f" {len(errors)} game(s) had no props: " + "; ".join(errors[:3])
+        attempted = min(len(events), max_events)
+        if not props and rejected_422 and rejected_422 == attempted:
+            # EVERY game came back 422. That is not game
+            # after game of "props not offered" — a 422
+            # refuses the request itself (an invalid market
+            # key does exactly this), so the message says
+            # so. Left as per-game noise, this failure read
+            # as an empty-but-fine pull and the board went
+            # one-sport in silence (2026-11-15).
+            msg = (
+                f"The Odds API rejected all {attempted} {sport} games "
+                f"with 422 errors — the request itself was refused, "
+                f"so no {sport} props could load."
+            )
+        else:
+            msg = f"Fetched {len(props)} live {sport} props from {attempted} games."
+            if errors:
+                msg += f" {len(errors)} game(s) had no props: " + "; ".join(errors[:3])
         return ApiResult(True, msg, props=props, requests_remaining=remaining)
 
     # ---------- alternate lines (dropped / raised), on demand ----------
